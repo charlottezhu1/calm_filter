@@ -1,6 +1,6 @@
 # Calm Filter
 
-A browser extension that scores the affect of each post in your X (twitter.com) or Bluesky feed, shows the mix of affect you have seen, and can hide high-arousal negative posts. Scoring uses a JavaScript port of [SentiStrength](http://sentistrength.wlv.ac.uk/) and runs entirely in your browser. The extension makes no network requests.
+A browser extension that scores the affect of each post in your X, Bluesky, Reddit, or Threads feed, shows the mix of affect you have seen, and can hide high-arousal negative posts. Scoring uses a JavaScript port of [SentiStrength](http://sentistrength.wlv.ac.uk/) and runs entirely in your browser. The extension makes no network requests.
 
 Each post is placed in one or more of five categories:
 
@@ -18,9 +18,11 @@ Each post is placed in one or more of five categories:
 2. Load the `chrome_extension/` folder:
    - **Chrome or Edge:** go to `chrome://extensions` (or `edge://extensions`), turn on *Developer mode*, click *Load unpacked*, and select the folder.
    - **Firefox (140 or newer):** go to `about:debugging#/runtime/this-firefox`, click *Load Temporary Add-on*, and select `manifest.json` in the folder. It stays until Firefox restarts.
-3. Open [x.com](https://x.com) or [bsky.app](https://bsky.app). The distribution bar appears under the Post (X) or New post (Bluesky) button, and moves to the bottom-right corner when the window is too narrow.
+3. Open [X](https://x.com), [Bluesky](https://bsky.app), [Reddit](https://www.reddit.com), or [Threads](https://www.threads.com). The chart uses the right sidebar where available. Select the floating icon on other layouts.
 
-Click the Calm Filter icon to turn on or off hiding HAN posts, border colors, and the distribution box, and to export. The box keeps up to 3 counters: the first, *My Browsing Affect Distribution*, follows you through every feed. **Add** starts up to two more (for a particular feed), each running one counts every post you see, and **⏸** pauses one. A small switcher swaps between them, double-clicking the name renames one, and **✕** deletes one right away. You can delete them all and add one back later. Counters are saved until you delete them, and the popup's *Export distributions* section saves them as PNG or JSON, or copies the JSON. See [chrome_extension/README.md](chrome_extension/README.md) for the details and for how the scoring works.
+Click the Calm Filter icon to turn on or off hiding HAN posts, post affect markers, and the distribution card, and to export. Post affect markers are off by default. The box keeps up to 3 counters. The first, *Affect distribution*, follows you through every feed. **Add** starts up to two more, and **⏸** pauses one. Each running counter adds a scored post or comment once, when it first enters the viewport in a visible tab. A small switcher swaps between distributions, clicking the name renames one, and the trash icon deletes an extra counter right away. The primary distribution is always available, and the popup's *Export distributions* section saves them as PNG or JSON, or copies the JSON. See [chrome_extension/README.md](chrome_extension/README.md) for the details and for how the scoring works.
+
+Open **Review filtered posts** from the chart or popup to see the last seven days of filtering. The dashboard links to hidden posts and compares filtered and scored posts by account. History begins with this version and stays in the current browser.
 
 ## Verify the scorer
 

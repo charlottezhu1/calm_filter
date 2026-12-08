@@ -4,7 +4,14 @@
   var shared = parent.__store;
   function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
   window.chrome = {
-    runtime: { id: 'test-extension', lastError: undefined },
+    runtime: {
+      id: 'test-extension',
+      lastError: undefined,
+      sendMessage: function(message, cb) {
+        (shared.messages ||= []).push(clone(message));
+        setTimeout(function() { if (cb) cb({ ok: true }); }, 0);
+      }
+    },
     storage: {
       local: {
         // keys: a name, a list of names, or an object of defaults (like the real API)

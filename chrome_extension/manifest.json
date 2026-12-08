@@ -10,25 +10,36 @@
         "64": "icon/image64.png",
         "128": "icon/image128.png"
     },
-
     "permissions": ["storage"],
     "host_permissions": [
         "*://*.twitter.com/*",
         "*://*.x.com/*",
-        "*://*.bsky.app/*"
+        "*://*.bsky.app/*",
+        "https://reddit.com/*",
+        "https://www.reddit.com/*",
+        "https://threads.com/*",
+        "https://www.threads.com/*",
+        "https://threads.net/*",
+        "https://www.threads.net/*"
     ],
-
+    "background": {
+        "service_worker": "history-background.js",
+        "scripts": ["history-model.js", "history-background.js"]
+    },
     "content_scripts": [
         {
             "matches": [
                 "*://*.twitter.com/*",
                 "*://*.x.com/*"
             ],
+            "css": ["ui.css"],
             "js": [
                 "sentistrength_data.js",
                 "sentistrength.js",
                 "chart.js",
                 "sites/x.js",
+                "history-model.js",
+                "history-capture.js",
                 "content.js"
             ],
             "run_at": "document_end"
@@ -37,11 +48,50 @@
             "matches": [
                 "*://*.bsky.app/*"
             ],
+            "css": ["ui.css"],
             "js": [
                 "sentistrength_data.js",
                 "sentistrength.js",
                 "chart.js",
                 "sites/bluesky.js",
+                "history-model.js",
+                "history-capture.js",
+                "content.js"
+            ],
+            "run_at": "document_end"
+        },
+        {
+            "matches": [
+                "https://reddit.com/*",
+                "https://www.reddit.com/*"
+            ],
+            "css": ["ui.css"],
+            "js": [
+                "sentistrength_data.js",
+                "sentistrength.js",
+                "chart.js",
+                "sites/reddit.js",
+                "history-model.js",
+                "history-capture.js",
+                "content.js"
+            ],
+            "run_at": "document_end"
+        },
+        {
+            "matches": [
+                "https://threads.com/*",
+                "https://www.threads.com/*",
+                "https://threads.net/*",
+                "https://www.threads.net/*"
+            ],
+            "css": ["ui.css"],
+            "js": [
+                "sentistrength_data.js",
+                "sentistrength.js",
+                "chart.js",
+                "sites/threads.js",
+                "history-model.js",
+                "history-capture.js",
                 "content.js"
             ],
             "run_at": "document_end"

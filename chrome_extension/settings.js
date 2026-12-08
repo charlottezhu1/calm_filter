@@ -1,6 +1,18 @@
-const SWITCHES = ['filterHan', 'showColors', 'showChart'];
+const DEFAULT_SWITCHES = { filterHan: true, showColors: false, showChart: true };
+const SWITCHES = Object.keys(DEFAULT_SWITCHES);
+const COUNTER_PREFIXES = [CALM_VIEWPORT_COUNTERS_PREFIX, CALM_LEGACY_COUNTERS_PREFIX];
+const COUNTER_KEYS = COUNTER_PREFIXES.flatMap(function(prefix) {
+  return CALM_SITES.map(function(site) { return prefix + site.key; });
+});
 
-chrome.storage.local.get({ filterHan: true, showColors: true, showChart: true }, function(saved) {
+const popupTheme = matchMedia('(prefers-color-scheme: dark)');
+function setPopupTheme() {
+  document.body.dataset.theme = popupTheme.matches ? 'dark' : 'light';
+}
+popupTheme.addEventListener('change', setPopupTheme);
+setPopupTheme();
+
+chrome.storage.local.get(DEFAULT_SWITCHES, function(saved) {
   SWITCHES.forEach(function(id) {
     document.getElementById(id).checked = saved[id];
   });
@@ -13,7 +25,8 @@ SWITCHES.forEach(function(id) {
 });
 
 // ---- Export: reads the counters the page saved, so it works from any tab ----
-var exportable = [];   // distributions as {site, name, startedOn, n, counts}
+var exportable = [];   // distributions as {id, site, name, startedOn, n, counts}
+var counterRows = new Map();
 
 function fileSafe(name) {
   return name.replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '').trim().slice(0, 100) || 'affect distribution';
@@ -37,6 +50,7 @@ function updateButtons() {
 
 function summary(c) {
   var out = { site: c.site, name: c.name, started_on: c.startedOn, n: c.n };
+  out.count_scope = c.legacy ? 'rendered' : 'viewport';
   CALM_CATEGORIES.forEach(function(cat) {
     out[cat.key] = { count: c.counts[cat.key], pct: affectPercent(c.counts, cat.key) };
   });
@@ -61,10 +75,14 @@ function pngFor(c, done) {
   ctx.scale(2, 2);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, 300, 110);
-  ctx.fillStyle = '#000';
-  ctx.font = 'bold 15px arial';
-  ctx.fillText(c.name + ' (n=' + c.n + ')', 10, 22, 280);
-  drawAffectBars(ctx, 10, 34, 280, c.counts, '#000');
+  ctx.fillStyle = '#242a35';
+  ctx.font = '650 14px system-ui, sans-serif';
+  ctx.fillText(c.name, 14, 19, 272);
+  ctx.fillStyle = '#566071';
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.fillText(c.siteLabel + ' · ' + c.n.toLocaleString() + (c.n === 1 ? ' post' : ' posts') +
+    (c.legacy ? ' · Earlier count' : ''), 14, 34);
+  drawAffectBars(ctx, 14, 44, 272, c.counts, '#242a35');
   canvas.toBlob(done, 'image/png');
 }
 
@@ -93,37 +111,70 @@ document.getElementById('copyJson').addEventListener('click', function() {
     function() { setStatus('Copy failed'); });
 });
 
-chrome.storage.local.get(CALM_SITES.map(function(s) { return 'counters:' + s.key; }), function(saved) {
-  exportable = [];
-  CALM_SITES.forEach(function(site) {
-    var list = saved['counters:' + site.key];
-    (Array.isArray(list) ? list : []).filter(function(c) {
-      return c && typeof c.name === 'string' && c.counts;
-    }).forEach(function(c) {
-      var counts = {};
-      CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = Number(c.counts[cat.key]) || 0; });
-      exportable.push({ site: site.key, siteLabel: site.label, name: c.name,
-        startedOn: typeof c.startedOn === 'string' ? c.startedOn : '', n: Number(c.n) || 0, counts: counts });
+function readCounters() {
+  chrome.storage.local.get(COUNTER_KEYS, function(saved) {
+    exportable = COUNTER_PREFIXES.flatMap(function(prefix) {
+      var legacy = prefix === CALM_LEGACY_COUNTERS_PREFIX;
+      return CALM_SITES.flatMap(function(site) {
+        var key = prefix + site.key;
+        var list = saved[key];
+        return (Array.isArray(list) ? list : []).filter(function(c) {
+          return c && typeof c.name === 'string' && c.counts && (!legacy || Number(c.n) > 0);
+        }).map(function(c, index) {
+          var counts = {};
+          CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = Number(c.counts[cat.key]) || 0; });
+          var legacyPrimary = (c.slot === 1 || !c.slot) && CALM_LEGACY_DISTRIBUTION_NAMES.includes(c.name);
+          return { id: key + ':' + (c.id || index), site: site.key, siteLabel: site.label, legacy: legacy,
+            name: legacyPrimary ? CALM_DEFAULT_DISTRIBUTION_NAME : c.name,
+            startedOn: typeof c.startedOn === 'string' ? c.startedOn : '', n: Number(c.n) || 0, counts: counts };
+        });
+      });
     });
+    renderCounterList();
   });
+}
+
+function makeCounterRow(checked) {
+  var label = document.createElement('label');
+  var box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.addEventListener('change', updateButtons);
+  var name = document.createElement('span');
+  var n = document.createElement('span');
+  n.className = 'n';
+  label.append(box, name, n);
+  return { label: label, box: box, name: name, n: n };
+}
+
+function renderCounterList() {
   var list = document.getElementById('counterList');
-  if (!exportable.length) {
-    list.textContent = 'No distributions yet. Add one in the chart on X or Bluesky.';
-  }
-  exportable.forEach(function(c, i) {
-    var label = document.createElement('label');
-    var box = document.createElement('input');
-    box.type = 'checkbox';
-    box.value = i;
-    box.checked = true;
-    box.addEventListener('change', updateButtons);
-    var name = document.createElement('span');
-    name.textContent = c.name;
-    var n = document.createElement('span');
-    n.className = 'n';
-    n.textContent = c.siteLabel + ' \u00B7 n=' + c.n;
-    label.append(box, name, n);
-    list.appendChild(label);
+  var ids = new Set(exportable.map(function(c) { return c.id; }));
+  counterRows.forEach(function(row, id) {
+    if (ids.has(id)) return;
+    row.label.remove();
+    counterRows.delete(id);
   });
+  exportable.forEach(function(c, i) {
+    var row = counterRows.get(c.id);
+    if (!row) {
+      row = makeCounterRow(!c.legacy);
+      counterRows.set(c.id, row);
+    }
+    row.box.value = i;
+    row.name.textContent = c.name;
+    row.n.textContent = c.siteLabel + ' · n=' + c.n.toLocaleString() + (c.legacy ? ' · Earlier count' : '');
+    if (list.children[i] !== row.label) list.insertBefore(row.label, list.children[i] || null);
+  });
+  document.getElementById('emptyCounters').hidden = exportable.length > 0;
   updateButtons();
+}
+
+chrome.storage.onChanged.addListener(function(changes, area) {
+  if (area !== 'local') return;
+  SWITCHES.forEach(function(id) {
+    if (changes[id]) document.getElementById(id).checked = changes[id].newValue ?? DEFAULT_SWITCHES[id];
+  });
+  if (COUNTER_KEYS.some(function(key) { return changes[key]; })) readCounters();
 });
+readCounters();

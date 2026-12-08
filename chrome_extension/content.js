@@ -1,9 +1,10 @@
 //////////////// Handle infinite scrolling ///////////////////////////////////
 MutationObserver = window.MutationObserver || window.WebKitMutationObserver;
 
-var observer = new MutationObserver(function(mutations, observer) {
-    // fired when a mutation occurs
+var observer = new MutationObserver(function(mutations) {
+  if (mutations.some(function(mutation) { return !ui.box || !ui.box.contains(mutation.target); })) {
     runCALM();
+  }
 });
 
 // Site-specific parts (post selector, text selector, post id, and the button the
@@ -11,73 +12,80 @@ var observer = new MutationObserver(function(mutations, observer) {
 // loaded before this one.
 var Site = CalmFilterSite;
 
-// This site's saved distributions. Each site (X, Bluesky) has its own, kept apart from the others.
+// Keep viewport counts separate from earlier counts of all rendered posts.
 var KEYS = {
-  counters: 'counters:' + Site.key,
-  active: 'activeCounter:' + Site.key,
-  writer: 'countersWriter:' + Site.key
+  counters: CALM_VIEWPORT_COUNTERS_PREFIX + Site.key,
+  active: 'viewportActiveCounter:' + Site.key,
+  writer: 'viewportCountersWriter:' + Site.key
 };
+var legacyCountersKey = CALM_LEGACY_COUNTERS_PREFIX + Site.key;
+var legacyActiveKey = 'activeCounter:' + Site.key;
 
-var settings = { filterHan: true, showColors: true, showChart: true };
+var defaultSettings = { filterHan: true, showColors: false, showChart: true };
+var settings = Object.assign({}, defaultSettings);
 
 // Up to MAX_COUNTERS named counters. Every running counter counts every post the user sees,
 // wherever they browse; pausing a counter stops it adding more. The "active" counter is only
 // the one whose chart is showing.
-// They are saved to chrome.storage.local (with the ids of the posts already counted,
-// so a reload does not count them again) until the user deletes them.
+// Storage includes the IDs already counted, so a reload does not count them again.
 var MAX_COUNTERS = 3;
-// The first distribution is the one that follows the user through every feed they visit;
-// the others are for looking at particular feeds. Each keeps its slot even when renamed.
-var DEFAULT_NAMES = ['My Browsing Affect Distribution', 'Affect Distribution 2', 'Affect Distribution 3'];
-var counters = [];   // may be empty: the user can delete every distribution
+var PRIMARY_SLOT = 1;
+var counters = [];
 var activeId = null;
 var countersLoaded = false;
 var writerId = Math.random().toString(36).slice(2);   // tells this tab's own saves from another tab's
 
-chrome.storage.local.get(['filterHan', 'showColors', 'showChart', KEYS.counters, KEYS.active], function(res) {
+chrome.storage.local.get(Object.keys(settings).concat(KEYS.counters, KEYS.active, legacyCountersKey, legacyActiveKey), function(res) {
   Object.keys(settings).forEach(function(key) {
     if (res[key] !== undefined) settings[key] = res[key];
   });
-  loadCounters(res[KEYS.counters], res[KEYS.active]);
+  if (res[KEYS.counters] === undefined && Array.isArray(res[legacyCountersKey])) {
+    // Carry the setup forward while starting a fresh sample under the new rule.
+    var startedOn = location.origin + location.pathname;
+    var setup = res[legacyCountersKey].map(function(c) {
+      return c?.counts ? { id: c.id, name: c.name, slot: c.slot, running: c.running, startedOn: startedOn, counts: {} } : null;
+    });
+    loadCounters(setup, res[legacyActiveKey]);
+    scheduleSave();
+  } else {
+    loadCounters(res[KEYS.counters], res[KEYS.active]);
+  }
   observer.observe(document, {
     subtree: true,
     childList: true
   });
+  runCALM();
 });
 chrome.storage.onChanged.addListener(function(changes, area) {
-  if (area !== 'local') return;
-  if (changes[KEYS.counters] && !(changes[KEYS.writer] && changes[KEYS.writer].newValue === writerId)) {
+  if (area !== 'local' || !countersLoaded) return;
+  var countersChanged = changes[KEYS.counters] && !(changes[KEYS.writer] && changes[KEYS.writer].newValue === writerId);
+  if (countersChanged) {
     // another tab of this site changed the counters: adopt them
+    var running = new Set(counters.filter(function(c) { return c.running; }).map(function(c) { return c.id; }));
     loadCounters(changes[KEYS.counters].newValue, changes[KEYS.active] ? changes[KEYS.active].newValue : activeId);
+    if (counters.some(function(c) { return c.running && !running.has(c.id); })) refreshViewport();
   }
-  for (var key in changes) if (key in settings) settings[key] = changes[key].newValue;
-  refreshAllTweets();
-  var box = document.getElementById('box_chart_id');
-  if (settings.showChart) {
-    if (box) box.style.display = '';
-    renderChart();
-  } else if (box) {
-    box.style.display = 'none';
-  }
-});
-window.addEventListener('resize', function() {
-  var box = document.getElementById('box_chart_id');
-  if (box) mountChart(box);
+  Object.keys(settings).forEach(function(key) {
+    if (changes[key]) settings[key] = changes[key].newValue ?? defaultSettings[key];
+  });
+  if (changes.filterHan || changes.showColors) runCALM();
+  if (countersChanged || changes.showChart) renderChart();
 });
 //////////////////////////////////////////////////////////////////////////////
 var tweetSentiment = {};
-var skipped = new Set();
+var hiddenRows = new Set();
+var threadPath;
+var threadParents = new Map();
+var hiddenThreadPosts = new Set();
+var conversationReplies = new Set();
 
 //////////////// Counters ////////////////////////////////////////////////////
-function makeCounter() {
-  var taken = counters.map(function(c) { return c.slot; });
-  var slot = 1;
-  while (taken.indexOf(slot) !== -1) slot++;
+function makeCounter(slot) {
   var counts = {};
   CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = 0; });
   return {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    name: DEFAULT_NAMES[slot - 1] || 'Affect Distribution ' + slot,
+    id: slot === PRIMARY_SLOT ? 'default' : Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name: slot === PRIMARY_SLOT ? CALM_DEFAULT_DISTRIBUTION_NAME : 'Affect Distribution ' + slot,
     slot: slot,
     startedOn: location.origin + location.pathname,   // page where it was started, no query string
     n: 0,
@@ -90,41 +98,54 @@ function makeCounter() {
 // Stored data can be missing or malformed: keep only well-formed counters.
 function cleanCounter(c) {
   if (!c || typeof c.id !== 'string' || typeof c.name !== 'string' || !c.counts) return null;
-  var clean = makeCounter();
-  clean.id = c.id;
-  clean.name = c.name.slice(0, 40) || clean.name;
-  clean.slot = c.slot >= 1 && c.slot <= MAX_COUNTERS ? c.slot : 0;
-  if (!clean.slot && c.name === 'Affect Distribution 1') {
-    clean.slot = 1;
-    clean.name = DEFAULT_NAMES[0];
-  }
-  clean.startedOn = typeof c.startedOn === 'string' ? c.startedOn : '';
-  clean.n = Number(c.n) || 0;
-  clean.running = c.running !== false;
-  CALM_CATEGORIES.forEach(function(cat) { clean.counts[cat.key] = Number(c.counts[cat.key]) || 0; });
-  clean.ids = c.ids && typeof c.ids === 'object' ? c.ids : {};
-  return clean;
+  var slot = Number.isInteger(c.slot) && c.slot >= PRIMARY_SLOT && c.slot <= MAX_COUNTERS ? c.slot : 0;
+  if (!slot && CALM_LEGACY_DISTRIBUTION_NAMES.includes(c.name)) slot = PRIMARY_SLOT;
+  var counts = {};
+  CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = Number(c.counts[cat.key]) || 0; });
+  return {
+    id: c.id,
+    name: c.name.slice(0, 40),
+    slot: slot,
+    startedOn: typeof c.startedOn === 'string' ? c.startedOn : '',
+    n: Number(c.n) || 0,
+    running: c.running !== false,
+    counts: counts,
+    ids: c.ids && typeof c.ids === 'object' ? c.ids : {}
+  };
 }
 
-// raw is what was saved: nothing saved yet (first run) starts with one counter, while a
-// saved empty list stays empty.
+// Older versions could remove the primary or save counters without slot numbers.
 function loadCounters(raw, active) {
-  counters = [];
-  if (Array.isArray(raw)) {
-    raw.slice(0, MAX_COUNTERS).forEach(function(c) {
-      var clean = cleanCounter(c);
-      if (clean) counters.push(clean);
-    });
-  } else {
-    counters.push(makeCounter());
-  }
-  var current = counters.filter(function(c) { return c.id === active; })[0] || counters[counters.length - 1];
-  activeId = current ? current.id : null;
+  var saved = Array.isArray(raw) ? raw.slice(0, MAX_COUNTERS).map(cleanCounter).filter(Boolean) : [];
+  var primary = saved.find(function(c) { return c.slot === PRIMARY_SLOT; });
+  if (!primary) primary = saved[0]?.slot === 0 ? saved[0] : makeCounter(PRIMARY_SLOT);
+  primary.slot = PRIMARY_SLOT;
+  if (!primary.name || CALM_LEGACY_DISTRIBUTION_NAMES.includes(primary.name)) primary.name = CALM_DEFAULT_DISTRIBUTION_NAME;
+
+  var extras = saved.filter(function(c) { return c !== primary; }).slice(0, MAX_COUNTERS - 1);
+  var slots = new Set([PRIMARY_SLOT]);
+  extras.forEach(function(c) {
+    if (c.slot && !slots.has(c.slot)) slots.add(c.slot);
+    else c.slot = 0;
+  });
+  extras.forEach(function(c) {
+    if (!c.slot) {
+      c.slot = PRIMARY_SLOT + 1;
+      while (slots.has(c.slot)) c.slot++;
+      slots.add(c.slot);
+    }
+    if (!c.name) c.name = 'Affect Distribution ' + c.slot;
+  });
+  counters = [primary].concat(extras);
+  activeId = counters.some(function(c) { return c.id === active; }) ? active : counters[counters.length - 1].id;
   countersLoaded = true;
+  if (Array.isArray(raw) && (raw.length !== counters.length || counters.some(function(c, i) {
+    return c.id !== raw[i]?.id || c.slot !== raw[i]?.slot || c.name !== raw[i]?.name;
+  }))) scheduleSave();
 }
 
 function activeCounter() {
-  return counters.filter(function(c) { return c.id === activeId; })[0];
+  return counters.find(function(c) { return c.id === activeId; }) || counters[0];
 }
 
 // Counts the post into every running counter that has not seen it yet.
@@ -147,8 +168,10 @@ function scheduleSave() {
   saveTimer = setTimeout(saveCounters, 2000);
 }
 function saveCounters() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
   try {
-    if (!chrome.runtime.id) return;   // the extension was reloaded: this page's script is orphaned
+    if (!countersLoaded || !chrome.runtime.id) return;
     var data = {};
     data[KEYS.counters] = counters;
     data[KEYS.active] = activeId;
@@ -160,16 +183,18 @@ window.addEventListener('pagehide', saveCounters);
 
 function addCounter() {
   if (counters.length >= MAX_COUNTERS) return;
-  var c = makeCounter();
+  var slot = PRIMARY_SLOT + 1;
+  while (counters.some(function(c) { return c.slot === slot; })) slot++;
+  var c = makeCounter(slot);
   counters.push(c);
   switchTo(c.id);
+  refreshViewport();
 }
 
 function switchTo(id) {
   activeId = id;
   scheduleSave();
   renderChart();
-  runCALM();   // a counter that was just added picks up what is on screen
 }
 
 // Pause or resume the counter that is showing. A resumed counter picks up what is on screen.
@@ -179,31 +204,78 @@ function toggleRunning() {
   c.running = !c.running;
   scheduleSave();
   renderChart();
-  if (c.running) runCALM();
+  if (c.running) refreshViewport();
 }
 
-// Deletes the counter that is showing. Deleting the last one leaves only the Add button.
-function deleteCounter() {
-  counters = counters.filter(function(c) { return c.id !== activeId; });
-  if (counters.length) {
-    switchTo(counters[counters.length - 1].id);
-  } else {
-    activeId = null;
+//////////////// Viewport exposure ///////////////////////////////////////////
+var observedPosts = new Map();
+var viewportObserver = new IntersectionObserver(function(entries) {
+  if (document.hidden) return;
+  var changed = false;
+  for (var entry of entries) {
+    if (!entry.isIntersecting || !entry.intersectionRect.width || !entry.intersectionRect.height) continue;
+    var post = observedPosts.get(entry.target);
+    if (!post || entry.time < post.observedAt || !entry.target.isConnected || entry.target.closest('[data-calm-hidden]')) continue;
+    if (countPost(post.id, post.affect)) changed = true;
+  }
+  if (changed) {
     scheduleSave();
     renderChart();
   }
+// A small positive threshold also catches movement in from a zero-area edge contact.
+}, { threshold: [0, 0.0000001] });
+
+function syncViewportPosts(posts) {
+  observedPosts.forEach(function(post, target) {
+    if (posts.get(target)?.id !== post.id) viewportObserver.unobserve(target);
+  });
+  var now = performance.now();
+  posts.forEach(function(post, target) {
+    var previous = observedPosts.get(target);
+    if (previous?.id === post.id) {
+      post.observedAt = previous.observedAt;
+    } else {
+      post.observedAt = now;
+      viewportObserver.observe(target);
+    }
+  });
+  observedPosts = posts;
 }
 
-// Double-click the name to rename it. Enter or clicking away saves, Escape cancels,
+// Ask for fresh intersections when a counter starts or the tab becomes visible.
+function refreshViewport() {
+  viewportObserver.disconnect();
+  viewportObserver.takeRecords();
+  var now = performance.now();
+  observedPosts.forEach(function(post, target) {
+    post.observedAt = now;
+    viewportObserver.observe(target);
+  });
+}
+
+document.addEventListener('visibilitychange', function() {
+  if (!document.hidden) refreshViewport();
+  else if (saveTimer !== null) saveCounters();
+});
+
+function deleteCounter() {
+  var counter = activeCounter();
+  if (!counter || counter.slot === PRIMARY_SLOT) return;
+  counters = counters.filter(function(c) { return c !== counter; });
+  switchTo(counters[counters.length - 1].id);
+}
+
+// Click a counter name to rename it. Enter or clicking away saves, Escape cancels,
 // an empty name keeps the old one.
 function renameCounter(nameSpan) {
-  var id = activeId;
+  var counter = activeCounter();
+  if (nameSpan.hidden || !counter) return;
+  var id = counter.id;
   var input = document.createElement('input');
   input.type = 'text';
   input.maxLength = 40;
   input.value = nameSpan.textContent;
-  input.style.cssText = 'display:block;width:100%;font:inherit;color:inherit;background:transparent;' +
-                        'border:1px solid currentColor;border-radius:3px;box-sizing:border-box;';
+  input.setAttribute('aria-label', 'Distribution name');
   var cancelled = false;
   // keep X's and Bluesky's keyboard shortcuts from reacting to typing
   ['keydown', 'keyup', 'keypress'].forEach(function(type) {
@@ -223,12 +295,11 @@ function renameCounter(nameSpan) {
       scheduleSave();
     }
     input.remove();
-    nameSpan.style.display = '';
-    ui.n.style.display = '';
+    nameSpan.hidden = false;
     renderChart();
+    if (document.activeElement === document.body) nameSpan.focus();
   });
-  nameSpan.style.display = 'none';
-  ui.n.style.display = 'none';
+  nameSpan.hidden = true;
   nameSpan.parentNode.insertBefore(input, nameSpan);
   input.focus();
   input.select();
@@ -236,279 +307,399 @@ function renameCounter(nameSpan) {
 //////////////////////////////////////////////////////////////////////////////
 
 //////////////// Function to do the task /////////////////////////////////////
-// HAN posts are hidden rather than removed, so turning the filter off restores them.
-function applyAffectToTweet(item, affect) {
-  item.style.display = affect.HAN && settings.filterHan ? 'none' : '';
-  if (!settings.showColors) {
-    item.style.border = '';
+function updateAffectMarker(textElement, affect) {
+  if (!textElement) return;
+  var marker = textElement.querySelector('.calm-post-marker');
+  if (!settings.showColors || !affect) {
+    marker?.remove();
     return;
   }
-  var nullSentiment = true;
-  if (affect.HAN) { item.style.border = "thick solid red"; nullSentiment = false; }
-  if (affect.HAP) { item.style.border = "thick solid yellow"; nullSentiment = false; }
-  if (affect.LAN) { item.style.border = "thick solid blue"; nullSentiment = false; }
-  if (affect.LAP) { item.style.border = "thick solid green"; nullSentiment = false; }
-  if (affect.NEU) { item.style.border = "thick solid gray"; nullSentiment = false; }
-  if (nullSentiment) {
-    // want to see cases where tweets were found but not outlined
-    console.log('Found null sentiment', item);
-    item.style.border = "thick solid pink";
+  var categories = CALM_CATEGORIES.filter(function(cat) { return affect[cat.key]; });
+  if (!categories.length) return;
+  var target = Site.markerTarget?.(textElement) || textElement;
+  if (!marker) {
+    marker = chartElement('span', 'calm-post-marker');
+    marker.setAttribute('role', 'img');
   }
-}
-
-function refreshAllTweets() {
-  var items = document.querySelectorAll(Site.postSelector);
-  for (var i = 0; i < items.length; i++) {
-    var itemId = Site.getId(items[i]);
-    if (itemId && tweetSentiment[itemId]) applyAffectToTweet(items[i], tweetSentiment[itemId]);
-  }
+  if (marker.parentElement !== target) target.prepend(marker);
+  var label = categories.map(function(cat) { return cat.label; }).join(', ');
+  if (marker.getAttribute('aria-label') === label) return;
+  marker.title = categories.map(function(cat) { return cat.emoji + ' ' + cat.label; }).join(' · ');
+  marker.setAttribute('aria-label', label);
+  marker.dataset.calmCategory = categories[0].key;
+  marker.style.setProperty('--calm-category', categories[0].color);
 }
 
 function runCALM() {
-    var items = document.querySelectorAll(Site.postSelector);
-    var changed = false;
+  var items = document.querySelectorAll(Site.postSelector);
+  var path = location.pathname + location.search + location.hash;
+  if (threadPath !== path) {
+    threadPath = path;
+    threadParents.clear();
+    hiddenThreadPosts.clear();
+    conversationReplies.clear();
+  }
+  var thread = settings.filterHan && (Site.conversation || Site.replyTo) && calmHistoryPost(location.pathname, Site.key);
+  var conversations = new Set();
+  var rendered = new Map();
+  var hide = new Set();
+  var scored = new Map();
 
-    for (var i = 0; i < items.length; i++) {   // for each item box
-        var item = items[i];
-        var itemText = item.querySelector(Site.textSelector)?.innerText;
-        var itemId = Site.getId(item);
-        if (!itemId || !itemText) {
-          if (!skipped.has(item)) {
-            // avoiding spam of the same tweets over and over
-            skipped.add(item);
-          }
-          continue
-        }
+  for (var item of items) {
+    var itemId = Site.getId(item);
+    if (!itemId) continue;
+    var text = Site.textElement ? Site.textElement(item) : item.querySelector(Site.textSelector);
+    var itemText = Site.postText ? Site.postText(item, text) : text?.innerText;
+    if (itemText && !tweetSentiment[itemId]) tweetSentiment[itemId] = getSentiment(itemText);
+    var affect = tweetSentiment[itemId];
+    updateAffectMarker(text, affect);
+    if (affect) scored.set(Site.viewportTarget?.(item, text) || item, { id: itemId, affect: affect });
+    if (!settings.filterHan) continue;
 
-        if (!tweetSentiment[itemId]) tweetSentiment[itemId] = getSentiment(itemText);
-        // redraw the border every time (React can re-render the node)
-        applyAffectToTweet(item, tweetSentiment[itemId]);
-        if (countPost(itemId, tweetSentiment[itemId])) changed = true;
+    var row = Site.postRow(item);
+    var post = calmFeedPost(itemId, Site.getAuthor?.(item));
+    var id = post?.id || itemId;
+    var links = Site.threadLinks?.(item, text);
+    var previous = rendered.get(row.previousElementSibling);
+    // Retain links already observed when the site unloads a parent while scrolling.
+    if (links?.above && previous?.below) threadParents.set(id, previous.id);
+    var reply = Site.replyTo?.(item, thread);
+    var parent = reply?.parent || (links?.above && threadParents.get(id));
+    var conversation = thread && Site.conversation?.(row, item);
+    if (conversation) {
+      if (id === thread.id) conversations.add(conversation);
+      else if (conversations.has(conversation)) conversationReplies.add(id);
     }
+    var hiddenWithAnchor = conversation && id !== thread.id && conversationReplies.has(id) && hiddenThreadPosts.has(thread.id);
+    var reviewing = calmIsReviewingPost(post);
+    var reason = null;
+    if (!reviewing) {
+      if (affect?.HAN) reason = 'tone';
+      else if (hiddenThreadPosts.has(parent) || hiddenThreadPosts.has(reply?.root) || hiddenWithAnchor) reason = 'reply';
+      queueCalmHistory(post, reason, itemText, Boolean(affect));
+    }
+    if (reason) {
+      hiddenThreadPosts.add(id);
+      // Only collapse the outer row when it belongs to this single post.
+      hide.add(row !== item && row.querySelectorAll(Site.postSelector).length === 1 ? row : item);
+    } else {
+      hiddenThreadPosts.delete(id);
+    }
+    rendered.set(row, { id: id, below: links?.below });
+  }
 
-    if (changed) scheduleSave();
-    // draw once posts are on the page (the chart is anchored to the nav), then on every change
-    if (changed || (items.length && !document.getElementById('box_chart_id'))) renderChart();
+  hiddenRows.forEach(function(row) { if (!hide.has(row)) row.removeAttribute('data-calm-hidden'); });
+  hide.forEach(function(row) { if (!row.hasAttribute('data-calm-hidden')) row.setAttribute('data-calm-hidden', ''); });
+  hiddenRows = hide;
+  scored.forEach(function(post, target) {
+    if (target.closest('[data-calm-hidden]')) scored.delete(target);
+  });
+  syncViewportPosts(scored);
+  flushCalmHistory();
+  if (items.length && !ui.box) renderChart();
+  else if (ui.box && settings.showChart) placeChart();
 }
 //////////////////////////////////////////////////////////////////////////////
 
-var NAV_MIN_WIDTH = 160;   // narrower left columns (icon-only menus) cannot hold the bar
+var NAV_MIN_WIDTH = 176;
+var ui = { expanded: false };
+var mobileLayout = matchMedia('(max-width: 600px)');
+var darkPreference = matchMedia('(prefers-color-scheme: dark)');
+var themeObserver = new MutationObserver(placeChart);
+var columnObserver = new ResizeObserver(placeChart);
+var chartObserver = new ResizeObserver(syncChartSpacer);
+window.addEventListener('resize', placeChart);
+mobileLayout.addEventListener('change', placeChart);
+darkPreference.addEventListener('change', updateTheme);
 
-// Under the Post / New post button when the left navigation is wide enough,
-// otherwise in the bottom-right corner. Safe to call again after a resize.
-function mountChart(box) {
-  if (!document.body) return false;
-  var s = box.style;
-  ['position', 'right', 'bottom', 'padding', 'zIndex', 'background', 'borderRadius',
-   'width', 'maxWidth', 'marginTop'].forEach(function(p) { s[p] = ''; });
-  var anchor = Site.chartAnchor();
-  var column = anchor && anchor.parentElement;
-  if (column && column.getBoundingClientRect().width >= NAV_MIN_WIDTH &&
-      getComputedStyle(anchor).position !== 'fixed') {
-    s.width = '100%';
-    s.maxWidth = '225px';
-    s.marginTop = '12px';
-    column.appendChild(box);
-  } else {
-    s.position = 'fixed';
-    s.right = '16px';
-    s.bottom = '16px';
-    s.padding = '4px 8px 8px';
-    s.zIndex = '9999';
-    s.background = 'rgba(128, 128, 128, 0.2)';
-    s.borderRadius = '8px';
-    document.body.appendChild(box);
+function updateTheme() {
+  if (!ui.box) return;
+  var theme = darkPreference.matches ? 'dark' : 'light';
+  for (var node = ui.themeSource; node; node = node.parentElement) {
+    var background = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+    if (!background || background.length < 3 || (background.length === 4 && Number(background[3]) < .5)) continue;
+    var brightness = .2126 * background[0] + .7152 * background[1] + .0722 * background[2];
+    theme = brightness < 19 ? 'dark' : brightness < 110 ? 'dim' : 'light';
+    break;
   }
-  return true;
+  if (ui.box.dataset.theme !== theme) ui.box.dataset.theme = theme;
 }
 
-// Same look on every site: the page's own text color (follows light or dark
-// theme), and the canvas kept inside its column.
-function styleChart(box) {
-  var sample = document.querySelector(Site.textSelector);
-  box.style.color = sample ? getComputedStyle(sample).color : '';
-  var canvas = box.querySelector('canvas');
-  if (canvas) {
-    canvas.style.maxWidth = '100%';
-    canvas.style.height = 'auto';
+function watchLayout(column, search, themeSource) {
+  if (ui.column !== column || ui.search !== search) {
+    columnObserver.disconnect();
+    if (column) columnObserver.observe(column);
+    if (search && search !== column) columnObserver.observe(search);
   }
+  if (ui.column === column && ui.search === search && ui.themeSource === themeSource) return;
+  ui.column = column;
+  ui.search = search;
+  ui.themeSource = themeSource;
+  themeObserver.disconnect();
+  var targets = new Set();
+  [themeSource, search, column].forEach(function(node) {
+    for (; node; node = node.parentElement) targets.add(node);
+  });
+  targets.forEach(function(node) {
+    themeObserver.observe(node, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme']
+    });
+  });
+}
+
+function syncChartSpacer() {
+  if (!ui.spacer.isConnected) return;
+  var height = Math.ceil(ui.box.getBoundingClientRect().height);
+  if (ui.spacer.style.height !== height + 'px') ui.spacer.style.height = height + 'px';
+}
+
+// Match the right-hand search as the site's layout and routes change.
+function placeChart() {
+  if (!ui.box || !settings.showChart) return;
+  var placement = Site.chartPlacement();
+  var anchor = placement?.anchor;
+  var search = placement?.search;
+  var column = placement?.column || anchor?.parentElement;
+  var bounds = search?.getBoundingClientRect();
+  var sample = document.querySelector(Site.textSelector);
+  watchLayout(column, search, (sample && sample.parentElement) || column || document.body);
+  var docked = !mobileLayout.matches && bounds && bounds.width >= NAV_MIN_WIDTH;
+  var fixed = Boolean(docked && placement.fixed);
+  ui.box.toggleAttribute('data-floating', !docked);
+  ui.box.toggleAttribute('data-fixed-rail', fixed);
+  if (docked) {
+    if (placement.prepend) {
+      if (column.firstElementChild !== ui.box) column.prepend(ui.box);
+    } else if (anchor.nextElementSibling !== ui.box) {
+      anchor.after(ui.box);
+    }
+  } else if (ui.box.parentElement !== document.body) {
+    document.body.appendChild(ui.box);
+  }
+  if (fixed) {
+    var header = placement.header;
+    var background = getComputedStyle(header).backgroundColor;
+    ui.box.style.setProperty('--calm-dock-left', bounds.left + 'px');
+    ui.box.style.setProperty('--calm-search-bottom', Math.max(0, header.getBoundingClientRect().bottom) + 'px');
+    ui.box.style.setProperty('--calm-dock-width', bounds.width + 'px');
+    if (background.startsWith('rgb(')) ui.box.style.setProperty('--calm-dock-background', background);
+    else ui.box.style.removeProperty('--calm-dock-background');
+    if (ui.box.nextElementSibling !== ui.spacer) ui.box.after(ui.spacer);
+  } else if (ui.spacer.isConnected) {
+    ui.spacer.remove();
+  }
+  updateTheme();
+  updateDisclosure();
+  syncChartSpacer();
+}
+
+function updateDisclosure() {
+  var floating = ui.box.hasAttribute('data-floating');
+  ui.trigger.hidden = !floating;
+  ui.panel.hidden = floating && !ui.expanded;
+  ui.trigger.setAttribute('aria-expanded', String(!ui.panel.hidden));
+}
+
+function chartElement(tag, className, text) {
+  var element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
 }
 
 function makeButton(text, title, onClick) {
-  var button = document.createElement('button');
+  var button = chartElement('button', 'calm-button', text);
   button.type = 'button';
-  button.textContent = text;
   button.title = title;
-  button.style.cssText = 'background:transparent;color:inherit;border:1px solid currentColor;' +
-                         'border-radius:4px;cursor:pointer;font:12px arial,sans-serif;padding:1px 6px;';
   button.addEventListener('click', onClick);
   return button;
 }
 
-// Small 12px icons drawn as SVG so they look the same on every platform (font glyphs do not).
+// The controls use the same line icons in light and dark themes.
 var ICON_SHAPES = {
-  pause: '<rect x="2.5" y="1" width="2.6" height="10" rx=".6"/><rect x="6.9" y="1" width="2.6" height="10" rx=".6"/>',
-  play: '<path d="M3 1.2v9.6L10.8 6z"/>',
-  close: '<path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/>'
+  pause: '<path d="M4 2v8M8 2v8"/>',
+  play: '<path d="m4 2 6 4-6 4z" fill="currentColor" stroke="none"/>',
+  trash: '<path d="M2 3h8M4.5 3V1.5h3V3m-4.8 0 .6 7.2h5.4l.6-7.2"/>',
+  history: '<path d="M2 5a4.1 4.1 0 1 1 .7 4M2 2.6V5h2.4M6 3.6v2.5l1.6 1"/>',
+  chevron: '<path d="m3 5 3 3 3-3"/>'
 };
-function setIcon(button, icon) {
-  if (button.dataset.icon === icon) return;
-  button.dataset.icon = icon;
-  button.textContent = '';
+
+function makeIcon(icon) {
   var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 12 12');
-  svg.setAttribute('width', '12');
-  svg.setAttribute('height', '12');
-  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.6');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('aria-hidden', 'true');
   svg.innerHTML = ICON_SHAPES[icon];
-  button.appendChild(svg);
+  return svg;
 }
 
-// The pause and delete buttons share one look: the same round box, muted until hovered.
-function makeIconButton(icon, title, onClick) {
-  var button = makeButton('', title, onClick);
-  setIcon(button, icon);
-  button.style.cssText += 'border:none;border-radius:50%;width:22px;height:22px;padding:0;flex-shrink:0;' +
-                          'display:inline-flex;align-items:center;justify-content:center;' +
-                          'font-size:12px;line-height:1;opacity:.6;';
-  button.addEventListener('mouseenter', function() {
-    button.style.opacity = '1';
-    button.style.background = 'rgba(128, 128, 128, 0.25)';
-  });
-  button.addEventListener('mouseleave', function() {
-    button.style.opacity = '.6';
-    button.style.background = 'transparent';
-  });
-  return button;
+function setIcon(button, icon, name) {
+  if (button.dataset.icon === icon) return;
+  button.dataset.icon = icon;
+  button.title = name;
+  button.setAttribute('aria-label', name);
+  button.replaceChildren(makeIcon(icon));
 }
 
-// text-style glyphs (the \uFE0E stops them turning into color emoji)
-var PAUSE = '\u23F8\uFE0E';   // only used to mark paused ones in the switcher text
-
-// The chart box: name (n=...) and delete on top, then the counter dropdown and +, then the bar.
-// Built once, then updated by renderChart().
-var ui = {};
 function ensureBox() {
-  var box = document.getElementById('box_chart_id');
-  if (box) return box;
+  if (ui.box) return;
+  ui.box = chartElement('div', 'calm-ui');
+  ui.box.id = 'box_chart_id';
+  ui.spacer = chartElement('div');
+  ui.spacer.setAttribute('data-calm-chart-spacer', '');
+  ui.spacer.setAttribute('aria-hidden', 'true');
+  chartObserver.observe(ui.box);
 
-  box = document.createElement('div');
-  box.id = 'box_chart_id';
-  box.style.fontFamily = 'arial, sans-serif';
-  box.style.textAlign = 'left';
+  ui.panel = chartElement('section', 'calm-panel');
+  ui.panel.id = 'calm-distribution-panel';
+  ui.panel.setAttribute('aria-label', 'Post tone chart');
 
-  // the counter switcher sits above the name, as small muted text with a chevron that
-  // brightens on hover; it is hidden while there is only one counter
-  ui.switcher = document.createElement('div');
-  ui.switcher.style.margin = '0 0 4px';
-  var pick = document.createElement('span');
-  pick.style.cssText = 'position:relative;display:inline-block;max-width:100%;opacity:.6;';
-  pick.addEventListener('mouseenter', function() { pick.style.opacity = '1'; });
-  pick.addEventListener('mouseleave', function() { pick.style.opacity = '.6'; });
-  ui.select = document.createElement('select');
+  ui.switcher = chartElement('div', 'calm-switcher');
+  ui.select = chartElement('select');
   ui.select.title = 'Switch distribution';
-  ui.select.style.cssText = 'display:block;max-width:100%;margin:0;padding:0 12px 0 0;' +
-                            'font:11px arial,sans-serif;color:inherit;background:transparent;border:none;' +
-                            'appearance:none;-webkit-appearance:none;cursor:pointer;text-overflow:ellipsis;';
+  ui.select.setAttribute('aria-label', 'Switch distribution');
   ui.select.addEventListener('change', function() { switchTo(ui.select.value); });
-  var chevron = document.createElement('span');
-  chevron.textContent = '▾';
-  chevron.style.cssText = 'position:absolute;right:0;top:50%;transform:translateY(-50%);' +
-                          'font-size:10px;pointer-events:none;';
-  pick.appendChild(ui.select);
-  pick.appendChild(chevron);
-  ui.switcher.appendChild(pick);
-  box.appendChild(ui.switcher);
+  ui.switcher.append(makeIcon('chevron'), ui.select);
 
-  var head = document.createElement('div');
-  head.style.cssText = 'display:flex;align-items:center;gap:6px;margin:0 0 6px;';
-  ui.head = head;
-  var title = document.createElement('h3');
-  title.id = 'box_chart_title';
-  title.style.cssText = 'margin:0;font-size:14px;line-height:1.25;flex:1;min-width:0;overflow-wrap:anywhere;';
-  ui.title = title;
-  ui.name = document.createElement('span');
-  ui.name.title = 'Double-click to rename';
-  ui.name.addEventListener('dblclick', function() { renameCounter(ui.name); });
-  ui.n = document.createElement('span');
-  ui.n.style.cssText = 'white-space:nowrap;margin-left:4px;';   // long names wrap with the count after them
-  title.appendChild(ui.name);
-  title.appendChild(ui.n);
-  ui.pause = makeIconButton('pause', 'Pause counting', toggleRunning);
-  ui.remove = makeIconButton('close', 'Delete this distribution', deleteCounter);
-  head.appendChild(title);
-  head.appendChild(ui.pause);
-  head.appendChild(ui.remove);
-  box.appendChild(head);
+  var head = chartElement('div', 'calm-heading');
+  ui.title = chartElement('h3');
+  ui.title.id = 'box_chart_title';
+  ui.name = makeButton('', 'Rename distribution', function() { renameCounter(ui.name); });
+  ui.name.className = 'calm-name';
+  ui.n = chartElement('span', 'calm-meta');
+  ui.n.title = 'Counts each scored post or comment once when it enters the viewport';
+  ui.title.appendChild(ui.name);
+  var review = makeButton('', '', openCalmHistory);
+  review.classList.add('calm-icon');
+  setIcon(review, 'history', 'Review filtered posts');
+  var headingActions = chartElement('div', 'calm-heading-actions');
+  headingActions.append(ui.switcher, review);
+  head.append(ui.title, headingActions);
 
-  var chartCanvas = document.createElement("canvas");
-  chartCanvas.height = 62;   // the bar and its labels end near 58px; a taller canvas left a gap above the +
-  chartCanvas.style.width = "225px";
-  chartCanvas.style.display = 'block';
-  chartCanvas.setAttribute("id", "pieChartId");
-  ui.canvas = chartCanvas;
-  box.appendChild(chartCanvas);
+  var graph = chartElement('div');
+  var track = chartElement('div', 'calm-track');
+  track.setAttribute('aria-hidden', 'true');
+  var legend = chartElement('ul', 'calm-legend');
+  legend.setAttribute('aria-label', 'Post tone categories');
+  var legendDetail = chartElement('p', 'calm-legend-detail');
+  legendDetail.id = 'calm-legend-detail';
+  legendDetail.hidden = true;
+  var openCategory = null;
+  ui.categories = CALM_CATEGORIES.map(function(category) {
+    var segment = chartElement('span', 'calm-segment');
+    segment.style.setProperty('--calm-category', category.color);
+    track.appendChild(segment);
+    var entry = chartElement('li');
+    var label = category.label + ' (' + category.key + ')';
+    var button = makeButton('', label, function() {
+      if (openCategory) openCategory.setAttribute('aria-expanded', 'false');
+      openCategory = openCategory === button ? null : button;
+      legendDetail.hidden = !openCategory;
+      if (openCategory) {
+        openCategory.setAttribute('aria-expanded', 'true');
+        legendDetail.textContent = label;
+      }
+    });
+    button.className = 'calm-legend-button';
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', legendDetail.id);
+    var emoji = chartElement('span', 'calm-legend-emoji', category.emoji);
+    emoji.setAttribute('aria-hidden', 'true');
+    emoji.style.setProperty('--calm-category', category.color);
+    var spokenLabel = chartElement('span', 'calm-sr-only', label + ': ');
+    var value = chartElement('span', 'calm-legend-value');
+    button.append(emoji, spokenLabel, value);
+    entry.appendChild(button);
+    legend.appendChild(entry);
+    return { segment: segment, value: value };
+  });
+  graph.append(track, legend, legendDetail);
 
-  // a small text button at the bottom right: muted until hovered
+  ui.pause = makeButton('', '', toggleRunning);
+  ui.remove = makeButton('', '', deleteCounter);
+  ui.pause.classList.add('calm-icon');
+  ui.remove.classList.add('calm-icon');
+  setIcon(ui.remove, 'trash', 'Delete this distribution');
   ui.add = makeButton('Add', 'Start a new affect distribution', addCounter);
-  ui.add.style.cssText += 'display:block;padding:2px 9px;border-radius:10px;font-size:11px;' +
-                          'line-height:1.3;opacity:.55;';
-  ui.add.addEventListener('mouseenter', function() { ui.add.style.opacity = '1'; });
-  ui.add.addEventListener('mouseleave', function() { ui.add.style.opacity = '.55'; });
-  box.appendChild(ui.add);
+  ui.add.classList.add('calm-add');
+  var actions = chartElement('div', 'calm-actions');
+  actions.append(ui.n, ui.pause, ui.remove, ui.add);
+  ui.panel.append(head, graph, actions);
 
-  if (!mountChart(box)) return null;   // page not ready yet: try again on the next update
-  return box;
+  ui.trigger = chartElement('button', 'calm-trigger');
+  ui.trigger.type = 'button';
+  ui.trigger.title = 'Post tone chart';
+  ui.trigger.setAttribute('aria-label', 'Post tone chart');
+  ui.trigger.setAttribute('aria-controls', ui.panel.id);
+  var launchIcon = chartElement('span', 'calm-launch-icon', '😠');
+  launchIcon.setAttribute('aria-hidden', 'true');
+  ui.trigger.appendChild(launchIcon);
+  ui.trigger.addEventListener('click', function() {
+    ui.expanded = !ui.expanded;
+    updateDisclosure();
+  });
+  ui.box.addEventListener('keydown', function(event) {
+    if (event.key !== 'Escape' || !ui.expanded || ui.trigger.hidden || event.target.matches('input, select')) return;
+    event.stopPropagation();
+    ui.expanded = false;
+    updateDisclosure();
+    ui.trigger.focus();
+  });
+  ui.box.append(ui.trigger, ui.panel);
 }
 
 function renderChart() {
-  if (!settings.showChart || !countersLoaded) return;
-  var box = ensureBox();
-  if (!box) return;
+  if (!countersLoaded) return;
+  if (!settings.showChart) {
+    if (ui.box) ui.box.style.display = 'none';
+    if (ui.spacer) ui.spacer.remove();
+    return;
+  }
+  ensureBox();
+  ui.box.style.display = '';
+  placeChart();
   var counter = activeCounter();
-  styleChart(box);   // the page's text color, also for the Add button
-
-  // with no distribution only the Add button shows; otherwise the full chart
-  ui.head.style.display = counter ? 'flex' : 'none';
-  ui.canvas.style.display = counter ? 'block' : 'none';
-  ui.switcher.style.display = counters.length > 1 ? 'block' : 'none';
-  ui.add.style.display = counters.length < MAX_COUNTERS ? 'block' : 'none';
-  ui.add.textContent = counter ? 'Add' : 'Add affect distribution';
-  ui.add.style.margin = counter ? '3px 0 0 auto' : '0';
-  if (!counter) return;
-
+  var primary = counter.slot === PRIMARY_SLOT;
+  ui.remove.hidden = primary;
+  ui.switcher.hidden = counters.length < 2;
+  ui.add.hidden = counters.length >= MAX_COUNTERS;
   ui.name.textContent = counter.name;
-  ui.n.textContent = '(n=' + counter.n + (counter.running ? '' : ', paused') + ')';
-  setIcon(ui.pause, counter.running ? 'pause' : 'play');
-  ui.pause.title = counter.running ? 'Pause counting' : 'Resume counting';
-  ui.name.style.opacity = counter.running ? '' : '.55';
+  ui.name.setAttribute('aria-label', 'Rename ' + counter.name);
+  ui.n.textContent = counter.n.toLocaleString() + (counter.n === 1 ? ' post' : ' posts') + (counter.running ? '' : ' · Paused');
+  setIcon(ui.pause, counter.running ? 'pause' : 'play', counter.running ? 'Pause counting' : 'Resume counting');
 
-  // rebuild the dropdown only when it changed, so a list the user has open is not closed
-  var key = counters.map(function(c) { return c.id + '|' + c.name; }).join('\n');
+  // Keep the native dropdown open while the counts and labels change.
+  var key = counters.map(function(c) { return c.id; }).join('\n');
   if (ui.select.dataset.key !== key) {
     ui.select.dataset.key = key;
-    ui.select.textContent = '';
+    ui.select.replaceChildren();
     counters.forEach(function(c) {
-      var option = document.createElement('option');
+      var option = chartElement('option');
       option.value = c.id;
-      option.style.color = '#000';
-      option.style.background = '#fff';
       ui.select.appendChild(option);
     });
   }
-  // names come with their current n, refreshed on every render without rebuilding the list
-  for (var i = 0; i < counters.length; i++) {
-    ui.select.options[i].textContent = (counters[i].running ? '' : PAUSE + ' ') +
-                                       counters[i].name + ' (n=' + counters[i].n + ')';
-  }
+  counters.forEach(function(c, i) {
+    var label = c.name + ' (n=' + c.n + ')' + (c.running ? '' : ' · Paused');
+    if (ui.select.options[i].textContent !== label) ui.select.options[i].textContent = label;
+  });
   ui.select.value = counter.id;
 
-  var canvas = document.getElementById("pieChartId");
-  var context = canvas.getContext('2d');
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  drawAffectBars(context, 0, 0, canvas.width, counter.counts, getComputedStyle(ui.title).color);
+  var total = affectTotal(counter.counts);
+  CALM_CATEGORIES.forEach(function(category, i) {
+    var share = total ? counter.counts[category.key] / total * 100 : 0;
+    var percentage = Math.round(share) + '%';
+    var entry = ui.categories[i];
+    entry.segment.style.flexBasis = share + '%';
+    entry.value.textContent = percentage;
+  });
 }
-//////////////////////////////////////////////////////////////////////////////
 
 // Original paper categories on SentiStrength scores (pos 1..5, neg -1..-5).
 // A post can fall in more than one (e.g. HAP and HAN).

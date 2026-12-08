@@ -1,27 +1,81 @@
 <!doctype html>
 <meta charset="utf-8">
-<!-- One fake X or Bluesky page. Loads the extension's real content scripts, in the order manifest.json
+<!-- One fake feed page. Loads the extension's real content scripts, in the order manifest.json
      lists them for this site, against a stand-in for the chrome.* API. Opened in an iframe by suite.js.
-     ?site=x|bluesky   &nav=narrow (left column too thin for the chart) -->
+     ?site=x|bluesky|reddit|threads   &nav=narrow (right rail too thin for the chart)   &layout=xweb -->
+<style>
+  body { min-height: 1800px; }
+  #rail { position: absolute; top: 16px; right: 24px; width: var(--rail-width, 240px); height: 1700px; }
+  #anchor { display: block; width: 100%; height: 40px; }
+  #anchor input { box-sizing: border-box; width: 100%; }
+  [data-layout='legacy-x'] #anchor,
+  [data-layout='bluesky'] #col { position: fixed; top: 16px; right: 24px; width: var(--rail-width, 240px); }
+  [data-layout='legacy-x'] #anchor { height: 53px; background: #f7f8fa; }
+  [data-layout='legacy-x'] #anchor form { padding-top: 6px; }
+  [data-layout='xweb'] #rail > div { height: 100%; }
+  [data-layout='xweb'] #col { position: sticky; top: 16px; }
+  #spacer { height: 53px; }
+  #sidebar-content { min-height: 440px; background: #e3e8eb; }
+  shreddit-post, shreddit-comment { display: block; }
+</style>
 <body>
-<nav><div id="col" style="width:240px"><a id="anchor">Post</a></div></nav>
-<div id="feed"></div>
+<nav><a>Post</a></nav>
+<main id="feed"></main>
+<aside id="rail"><div><div id="col"></div></div></aside>
 <script src="chrome-stub.js"></script>
 <script>
 var params = new URLSearchParams(location.search);
 var site = params.get('site');
+var modernX = params.get('layout') === 'xweb';
 window.errors = [];
 addEventListener('error', function(e) { window.errors.push(e.message); });
 
-if (params.get('nav') === 'narrow') document.getElementById('col').style.width = '100px';
-var anchor = document.getElementById('anchor');
-if (site === 'x') anchor.setAttribute('data-testid', 'SideNav_NewTweet_Button');
-else anchor.setAttribute('aria-label', 'New post');
+document.body.dataset.layout = modernX ? 'xweb' : site === 'x' ? 'legacy-x' : site;
+if (params.get('nav') === 'narrow') document.getElementById('rail').style.setProperty('--rail-width', '100px');
+if (modernX) document.documentElement.dataset.appVersion = 'test';
+else if (site === 'x') document.getElementById('rail').dataset.testid = 'sidebarColumn';
+var column = document.getElementById('col');
+if (site === 'reddit') column.id = 'right-sidebar-contents';
+var xSearch = '<form role="search"><input data-testid="SearchBox_Search_Input" aria-label="Search"></form>';
+column.innerHTML = '<div id="anchor">' + (site === 'x' ? xSearch : '<input role="search" aria-label="Search">') + '</div>' +
+  (site === 'x' && !modernX ? '<div id="spacer"></div>' : '') + '<section id="sidebar-content">Sidebar content</section>';
 
 // Posts shaped like the real sites' markup (only the parts the extension reads).
 window.addPost = function(id, text) {
+  var feed = document.getElementById('feed');
+  if (site === 'reddit') {
+    var card = document.createElement('shreddit-post');
+    card.setAttribute('permalink', '/r/example/comments/' + id + '/sample/');
+    card.setAttribute('author', 'TestRedditor');
+    card.innerHTML = '<a slot="title">A post title</a><div slot="text-body"></div>';
+    card.querySelector('[slot="text-body"]').textContent = text || '';
+    feed.appendChild(card);
+    return card;
+  }
+  if (site === 'threads') {
+    var pressable = document.createElement('div');
+    pressable.setAttribute('data-pressable-container', 'true');
+    pressable.innerHTML = '<div><a href="/@test.threads">test.threads</a><a href="/@test.threads/post/' + id + '"><time>1h</time></a></div>' +
+      '<div style="white-space:pre-wrap"><div><span dir="auto"></span></div></div>' +
+      '<div><button><span dir="auto">Terrible awful hate</span></button></div>';
+    pressable.querySelector('span[dir="auto"]').textContent = text || '';
+    feed.appendChild(pressable);
+    return pressable;
+  }
   var d = document.createElement(site === 'x' ? 'article' : 'div');
-  if (site === 'x') {
+  if (modernX) {
+    var list = document.getElementById('timeline');
+    if (!list) {
+      list = document.createElement('ul');
+      list.id = 'timeline';
+      document.getElementById('feed').appendChild(list);
+    }
+    var row = document.createElement('li');
+    row.innerHTML = '<div role="link" data-href="/u/status/' + id + '"><article><div dir="auto" lang="en"></div></article></div>';
+    if (text !== null) row.querySelector('[lang]').textContent = text;
+    list.appendChild(row);
+    return row.querySelector('article');
+  } else if (site === 'x') {
     d.setAttribute('data-testid', 'tweet');
     d.innerHTML = '<a href="https://x.com/u/status/' + id + '"><time>t</time></a><div data-testid="tweetText"></div>';
     if (text !== null) d.querySelector('[data-testid=tweetText]').textContent = text;
@@ -34,14 +88,24 @@ window.addPost = function(id, text) {
   return d;
 };
 window.postElements = function() {
-  return document.querySelectorAll(site === 'x' ? "[data-testid='tweet']" : "[data-testid^='feedItem-by-']");
+  return document.querySelectorAll(CalmFilterSite.postSelector);
 };
 
 // Load the scripts exactly as the manifest lists them for this site.
 fetch('../chrome_extension/manifest.json').then(function(r) { return r.json(); }).then(function(manifest) {
-  var pattern = site === 'x' ? '*://*.x.com/*' : '*://*.bsky.app/*';
+  var pattern = {x: '*://*.x.com/*', bluesky: '*://*.bsky.app/*', reddit: 'https://www.reddit.com/*', threads: 'https://www.threads.com/*'}[site];
   var block = manifest.content_scripts.filter(function(c) { return c.matches.indexOf(pattern) !== -1; })[0];
   if (!block) throw new Error('manifest has no content script for ' + pattern);
+  var styles = Promise.all(block.css.map(function(file) {
+    return new Promise(function(resolve, reject) {
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '../chrome_extension/' + file;
+      link.onload = resolve;
+      link.onerror = function() { reject(new Error('could not load ' + file)); };
+      document.head.appendChild(link);
+    });
+  }));
   return block.js.reduce(function(chain, file) {
     return chain.then(function() {
       return new Promise(function(resolve, reject) {
@@ -52,6 +116,6 @@ fetch('../chrome_extension/manifest.json').then(function(r) { return r.json(); }
         document.body.appendChild(s);
       });
     });
-  }, Promise.resolve());
+  }, styles);
 }).then(function() { window.ready = true; }, function(e) { window.loadError = e.message; window.ready = true; });
 </script>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Filter history</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="history.css">
+</head>
+<body class="calm-ui calm-history-page">
+  <main class="history-main">
+    <header class="history-header">
+      <div>
+        <h1>Filter history</h1>
+        <p id="historyWindow"></p>
+      </div>
+      <div class="history-header-actions">
+        <label class="history-inline-label">Platform
+          <select id="historyPlatform">
+            <option value="all">All platforms</option>
+          </select>
+        </label>
+        <button id="refreshHistory" class="calm-button" type="button">Refresh</button>
+      </div>
+    </header>
+    <p id="historyStatus" role="status">Loading history…</p>
+    <div id="historyDashboard" hidden>
+      <dl class="history-metrics">
+        <div><dt>Filtered posts</dt><dd id="historyFiltered">0</dd></div>
+        <div><dt>Scored with filtering on</dt><dd id="historyScored">0</dd></div>
+        <div><dt>Accounts with filtered posts</dt><dd id="historyAccountCount">0</dd></div>
+      </dl>
+      <div class="history-grid">
+        <section class="history-card" aria-labelledby="accountsHeading">
+          <div class="history-card-header">
+            <h2 id="accountsHeading">Accounts to review</h2>
+            <label class="history-inline-label">Sort by
+              <select id="accountOrder">
+                <option value="count">Most filtered</option>
+                <option value="rate">Highest filter rate</option>
+              </select>
+            </label>
+          </div>
+          <p>Suggested reviews have at least 5 scored posts, with 3 or more filtered for tone and a filter rate of at least 40%. Replies hidden with their parent do not count toward the filtered total for an account.</p>
+          <p id="accountsEmpty" class="history-empty" hidden>No filtered posts with a known account in this period.</p>
+          <div id="accountsTable" class="history-table-wrap" hidden>
+            <table>
+              <thead><tr><th scope="col">Account</th><th scope="col">Filtered / scored</th><th scope="col">Posts</th></tr></thead>
+              <tbody id="accountRows"></tbody>
+            </table>
+          </div>
+          <button id="moreAccounts" class="calm-button history-more" type="button" hidden>Show more accounts</button>
+        </section>
+        <section class="history-card" aria-labelledby="archiveHeading">
+          <div class="history-card-header">
+            <h2 id="archiveHeading" tabindex="-1">Filtered posts</h2>
+            <button id="allAccounts" class="calm-button" type="button" hidden>Show all accounts</button>
+          </div>
+          <p id="archiveAccount" hidden></p>
+          <p id="archiveEmpty" class="history-empty" hidden>No filtered posts in this period. New posts will appear here as the filter hides them.</p>
+          <ol id="archivePosts" class="history-archive"></ol>
+          <button id="morePosts" class="calm-button history-more" type="button" hidden>Show more posts</button>
+        </section>
+      </div>
+      <footer class="history-footer">
+        <span>Stored only in this browser.</span>
+        <button id="clearHistory" class="calm-button" type="button">Clear history</button>
+      </footer>
+    </div>
+  </main>
+  <script src="chart.js"></script>
+  <script src="history-model.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

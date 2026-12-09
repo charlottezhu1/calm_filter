@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { buildFirefox } from '../tools/build-firefox.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,9 +42,24 @@ check('files', 'popup and icons exist', () => {
   assert(fs.existsSync(path.join(EXT, manifest.action.default_icon)), 'action icon missing');
   for (const f of Object.values(manifest.icons)) assert(fs.existsSync(path.join(EXT, f)), f + ' missing');
 });
-check('files', 'the history dashboard and its Chrome and Firefox background scripts are packaged', () => {
-  for (const file of ['history.html', manifest.background.service_worker, ...manifest.background.scripts]) {
+check('files', 'Chrome declares only the history service worker as its background', () => {
+  assert(JSON.stringify(manifest.background) === '{"service_worker":"history-background.js"}', 'invalid Chrome background');
+  for (const file of ['history.html', 'history-model.js', manifest.background.service_worker]) {
     assert(typeof file === 'string' && fs.existsSync(path.join(EXT, file)), file + ' missing');
+  }
+});
+check('files', 'the Firefox build packages the history event scripts and preserves the add-on ID', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'calm-firefox-'));
+  try {
+    const firefox = JSON.parse(fs.readFileSync(buildFirefox(directory), 'utf8'));
+    assert(firefox.manifest_version === 3, 'Firefox must use Manifest V3');
+    assert(JSON.stringify(firefox.background) === '{"scripts":["history-model.js","history-background.js"]}', 'invalid Firefox background');
+    assert(firefox.browser_specific_settings.gecko.id === 'calm-filter@charlottezhu1.github.io', 'changed Firefox add-on ID');
+    const files = ['history.html', ...firefox.background.scripts, firefox.action.default_popup,
+      ...firefox.content_scripts.flatMap(block => block.js.concat(block.css))];
+    for (const file of files) assert(fs.existsSync(path.join(directory, file)), file + ' missing from Firefox build');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 });
 

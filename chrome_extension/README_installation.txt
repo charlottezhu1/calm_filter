@@ -2,8 +2,8 @@ Calm Filter: installation
 =========================
 
 1. Download and unzip the folder.
-2. Chrome or Edge: go to chrome://extensions (or edge://extensions), turn on "Developer mode" in the upper right corner, click "Load unpacked" and select the chrome_extension folder.
-   Firefox (140 or newer): go to about:debugging#/runtime/this-firefox, click "Load Temporary Add-on" and select manifest.json in the folder. It stays until Firefox restarts.
+2. For Chrome or Edge, open chrome://extensions (or edge://extensions), turn on "Developer mode", click "Load unpacked", and select the chrome_extension folder.
+   For Firefox (140 or newer), run node tools/build-firefox.mjs from the repository root. In about:debugging#/runtime/this-firefox, click "Load Temporary Add-on" and select dist/firefox/manifest.json. It stays until Firefox restarts. Run the build command again after updating the source files.
 3. Confirm that Calm Filter appears in the list and is enabled.
 4. Open x.com, bsky.app, reddit.com, or threads.com. The chart uses the right sidebar where available. Select the floating icon on other layouts.
 

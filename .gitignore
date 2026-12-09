@@ -8,5 +8,7 @@ analysis/tests/**/*.csv
 analysis/tests/**/*.html
 *.zip
 
+/dist/firefox/
+
 CLAUDE.md
 IMAGE_AFFECT_PLAN.md

@@ -23,8 +23,7 @@
         "https://www.threads.net/*"
     ],
     "background": {
-        "service_worker": "history-background.js",
-        "scripts": ["history-model.js", "history-background.js"]
+        "service_worker": "history-background.js"
     },
     "content_scripts": [
         {
@@ -100,17 +99,5 @@
     "action": {
         "default_icon": "icon/image128.png",
         "default_popup": "settings.html"
-    },
-    "browser_specific_settings": {
-        "gecko": {
-            "id": "calm-filter@charlottezhu1.github.io",
-            "strict_min_version": "140.0",
-            "data_collection_permissions": {
-                "required": ["none"]
-            }
-        },
-        "gecko_android": {
-            "strict_min_version": "142.0"
-        }
     }
 }

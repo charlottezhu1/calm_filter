@@ -683,13 +683,13 @@ function popupTests() {
       eq(data[0].HAP, { count: 3, pct: 30 });
       eq(data[1].HAN, { count: 4, pct: 100 });
     }),
-    T('earlier totals are available separately and unselected by default', async function() {
-      var pop = await openPopup({ 'viewportCounters:x': [SEED[0]], 'counters:x': [SEED[0]] });
-      ok(pop.rows()[1].includes('Earlier count'), 'earlier totals are labeled');
-      eq(Array.from(pop.boxes(), function(box) { return box.checked; }), [true, false]);
-      pop.boxes()[1].click();
+    T('pre-viewport totals are omitted from the popup and its exports', async function() {
+      var pop = await openPopup({ 'viewportCounters:x': [SEED[0]], 'counters:x': SEED, 'counters:bluesky': SEED_BSKY });
+      eq(pop.rows().length, 1);
+      ok(pop.boxes()[0].checked, 'the current viewport counter is selected');
       await pop.click('copyJson');
-      eq(JSON.parse(pop.copied[0]).map(function(entry) { return entry.count_scope; }), ['viewport', 'rendered']);
+      var data = JSON.parse(pop.copied[0]);
+      eq(data.map(function(entry) { return [entry.site, entry.n, entry.count_scope]; }), [['x', 10, 'viewport']]);
     }),
     T('Copy JSON puts the same JSON on the clipboard', async function() {
       var pop = await openPopup(BOTH);

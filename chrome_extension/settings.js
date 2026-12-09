@@ -1,9 +1,6 @@
 const DEFAULT_SWITCHES = { filterHan: true, showColors: false, showChart: true };
 const SWITCHES = Object.keys(DEFAULT_SWITCHES);
-const COUNTER_PREFIXES = [CALM_VIEWPORT_COUNTERS_PREFIX, CALM_LEGACY_COUNTERS_PREFIX];
-const COUNTER_KEYS = COUNTER_PREFIXES.flatMap(function(prefix) {
-  return CALM_SITES.map(function(site) { return prefix + site.key; });
-});
+const COUNTER_KEYS = CALM_SITES.map(function(site) { return CALM_VIEWPORT_COUNTERS_PREFIX + site.key; });
 
 const popupTheme = matchMedia('(prefers-color-scheme: dark)');
 function setPopupTheme() {
@@ -49,8 +46,7 @@ function updateButtons() {
 }
 
 function summary(c) {
-  var out = { site: c.site, name: c.name, started_on: c.startedOn, n: c.n };
-  out.count_scope = c.legacy ? 'rendered' : 'viewport';
+  var out = { site: c.site, name: c.name, started_on: c.startedOn, n: c.n, count_scope: 'viewport' };
   CALM_CATEGORIES.forEach(function(cat) {
     out[cat.key] = { count: c.counts[cat.key], pct: affectPercent(c.counts, cat.key) };
   });
@@ -80,8 +76,7 @@ function pngFor(c, done) {
   ctx.fillText(c.name, 14, 19, 272);
   ctx.fillStyle = '#566071';
   ctx.font = '10px system-ui, sans-serif';
-  ctx.fillText(c.siteLabel + ' · ' + c.n.toLocaleString() + (c.n === 1 ? ' post' : ' posts') +
-    (c.legacy ? ' · Earlier count' : ''), 14, 34);
+  ctx.fillText(c.siteLabel + ' · ' + c.n.toLocaleString() + (c.n === 1 ? ' post' : ' posts'), 14, 34);
   drawAffectBars(ctx, 14, 44, 272, c.counts, '#242a35');
   canvas.toBlob(done, 'image/png');
 }
@@ -113,32 +108,29 @@ document.getElementById('copyJson').addEventListener('click', function() {
 
 function readCounters() {
   chrome.storage.local.get(COUNTER_KEYS, function(saved) {
-    exportable = COUNTER_PREFIXES.flatMap(function(prefix) {
-      var legacy = prefix === CALM_LEGACY_COUNTERS_PREFIX;
-      return CALM_SITES.flatMap(function(site) {
-        var key = prefix + site.key;
-        var list = saved[key];
-        return (Array.isArray(list) ? list : []).filter(function(c) {
-          return c && typeof c.name === 'string' && c.counts && (!legacy || Number(c.n) > 0);
-        }).map(function(c, index) {
-          var counts = {};
-          CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = Number(c.counts[cat.key]) || 0; });
-          var legacyPrimary = (c.slot === 1 || !c.slot) && CALM_LEGACY_DISTRIBUTION_NAMES.includes(c.name);
-          return { id: key + ':' + (c.id || index), site: site.key, siteLabel: site.label, legacy: legacy,
-            name: legacyPrimary ? CALM_DEFAULT_DISTRIBUTION_NAME : c.name,
-            startedOn: typeof c.startedOn === 'string' ? c.startedOn : '', n: Number(c.n) || 0, counts: counts };
-        });
+    exportable = CALM_SITES.flatMap(function(site) {
+      var key = CALM_VIEWPORT_COUNTERS_PREFIX + site.key;
+      var list = saved[key];
+      return (Array.isArray(list) ? list : []).filter(function(c) {
+        return c && typeof c.name === 'string' && c.counts;
+      }).map(function(c, index) {
+        var counts = {};
+        CALM_CATEGORIES.forEach(function(cat) { counts[cat.key] = Number(c.counts[cat.key]) || 0; });
+        var legacyPrimary = (c.slot === 1 || !c.slot) && CALM_LEGACY_DISTRIBUTION_NAMES.includes(c.name);
+        return { id: key + ':' + (c.id || index), site: site.key, siteLabel: site.label,
+          name: legacyPrimary ? CALM_DEFAULT_DISTRIBUTION_NAME : c.name,
+          startedOn: typeof c.startedOn === 'string' ? c.startedOn : '', n: Number(c.n) || 0, counts: counts };
       });
     });
     renderCounterList();
   });
 }
 
-function makeCounterRow(checked) {
+function makeCounterRow() {
   var label = document.createElement('label');
   var box = document.createElement('input');
   box.type = 'checkbox';
-  box.checked = checked;
+  box.checked = true;
   box.addEventListener('change', updateButtons);
   var name = document.createElement('span');
   var n = document.createElement('span');
@@ -158,12 +150,12 @@ function renderCounterList() {
   exportable.forEach(function(c, i) {
     var row = counterRows.get(c.id);
     if (!row) {
-      row = makeCounterRow(!c.legacy);
+      row = makeCounterRow();
       counterRows.set(c.id, row);
     }
     row.box.value = i;
     row.name.textContent = c.name;
-    row.n.textContent = c.siteLabel + ' · n=' + c.n.toLocaleString() + (c.legacy ? ' · Earlier count' : '');
+    row.n.textContent = c.siteLabel + ' · n=' + c.n.toLocaleString();
     if (list.children[i] !== row.label) list.insertBefore(row.label, list.children[i] || null);
   });
   document.getElementById('emptyCounters').hidden = exportable.length > 0;

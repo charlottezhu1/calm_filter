@@ -44,10 +44,10 @@ The box shows one distribution at a time. From top to bottom it has the distribu
 - **Delete** (trash icon next to the pause button) removes an extra distribution straight away. The primary distribution has no delete control.
 - Everything is saved in the browser, together with the posts already counted and whether each is paused, so a reload keeps it and does not count the same posts again. Each platform has its own distributions. Several open tabs of the same site stay in sync.
 
-The popup's **Export distributions** section lists the counters. Counts saved before viewport tracking are kept as **Earlier count** entries. Tick the distributions you want to export.
+The popup's **Export distributions** section lists the viewport counters. Tick the distributions you want to export.
 
 - **PNG**: one image per counter, named after the counter (characters that are not allowed in file names, such as `/`, become `_`). Always black text on white, whatever the site's theme.
-- **JSON**: one file with an entry per counter: its site (`x`, `bluesky`, `reddit`, or `threads`), its name, the page it was started on (`started_on`), `n`, `count_scope` (`viewport` or `rendered`), and the count and percent for HAN, LAN, NEU, LAP and HAP.
+- **JSON**: one file with an entry per counter: its site (`x`, `bluesky`, `reddit`, or `threads`), its name, the page it was started on (`started_on`), `n`, `count_scope` (`viewport`), and the count and percent for HAN, LAN, NEU, LAP and HAP.
 - **Copy JSON**: the same JSON on the clipboard.
 
 Percentages are of the category counts, which can add up to more than `n` because one post can be in two categories. They match the bar.

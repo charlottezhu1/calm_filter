@@ -255,8 +255,6 @@ function pageTests(site) {
       eq(records().map(function(post) { return [post.filtered, post.excerpt]; }), [[true, NEG], [false, '']]);
       await p.feed([[1, NEG], [2, POS], [3, null]]);
       eq(records().length, 2, 're-rendered and textless posts do not add records');
-      await p.click('Review filtered posts');
-      ok(window.__store.messages.some(function(message) { return message.type === 'calm-history-open'; }), 'chart opens history');
     }),
     T('popup switches: toggle markers independently of hiding posts and the chart', async function() {
       var p = await openPage(site);
@@ -724,8 +722,12 @@ function popupTests() {
       eq(p.w.getComputedStyle(p.posts()[0]).display, 'none');
       var box = pop.d.getElementById('filterHan');
       ok(box.checked, 'on by default');
+      var status = p.box().querySelector('.calm-heading [role="status"]');
+      eq(status.textContent, 'Filter on');
+      await p.click('Pause');
+      eq(status.textContent, 'Filter on', 'pausing the counter does not change the filter');
       box.click();                                          // switch it off in the popup
-      await wait(100);
+      await until(function() { return status.textContent === 'Filter off'; });
       eq(window.__store.data.filterHan, false);
       ok(p.w.getComputedStyle(p.posts()[0]).display !== 'none', 'HAN post is back on the page');
       var markers = pop.d.getElementById('showColors');
@@ -733,6 +735,10 @@ function popupTests() {
       markers.click();
       await until(function() { return p.doc.querySelectorAll('.calm-post-marker').length === 2; });
       eq(window.__store.data.showColors, true);
+      box.click();
+      await until(function() { return status.textContent === 'Filter on'; });
+      eq(p.w.getComputedStyle(p.posts()[0]).display, 'none');
+      eq(pop.d.querySelector('.popup-history').getAttribute('href'), 'history.html', 'the popup links to the archive');
     })
   ];
 }

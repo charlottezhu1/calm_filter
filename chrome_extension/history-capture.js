@@ -62,11 +62,3 @@ function sendCalmHistoryBatch(batch) {
     release();
   }
 }
-
-function openCalmHistory() {
-  try {
-    chrome.runtime.sendMessage({ type: 'calm-history-open' }, function() { void chrome.runtime.lastError; });
-  } catch (error) {
-    // An old content script can outlive an extension reload.
-  }
-}

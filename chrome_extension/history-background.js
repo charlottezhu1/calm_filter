@@ -129,15 +129,6 @@ function notifyCalmHistoryChanged() {
   chrome.runtime.sendMessage({ type: 'calm-history-changed' }, function() { void chrome.runtime.lastError; });
 }
 
-function openCalmHistoryTab() {
-  return new Promise(function(resolve, reject) {
-    chrome.tabs.create({ url: chrome.runtime.getURL('history.html') }, function() {
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else resolve();
-    });
-  });
-}
-
 chrome.runtime.onStartup.addListener(function() { pruneCalmHistory(Date.now()).catch(console.error); });
 chrome.runtime.onMessage.addListener(function(message, sender, respond) {
   var site = calmHistorySite(sender.url);
@@ -145,8 +136,6 @@ chrome.runtime.onMessage.addListener(function(message, sender, respond) {
   var operation;
   if (message?.type === 'calm-history-record' && site && Array.isArray(message.posts)) {
     operation = recordCalmHistory(site, message.posts);
-  } else if (message?.type === 'calm-history-open' && site) {
-    operation = openCalmHistoryTab();
   } else if (message?.type === 'calm-history-read' && dashboard) {
     operation = readCalmHistory();
   } else if (message?.type === 'calm-history-clear' && dashboard) {

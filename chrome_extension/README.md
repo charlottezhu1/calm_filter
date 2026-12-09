@@ -33,7 +33,7 @@ The hide filter and distribution card are on by default.
 
 Counters and export
 -------------------
-The box shows one distribution at a time. From top to bottom it has the distribution's name, its chart, and a row with the post count and controls. A dropdown beside the name appears when there is more than one distribution.
+The box shows one distribution at a time. The header shows the distribution's name and whether the filter is on or off. The chart, post count, and controls are below. A dropdown beside the name appears when there is more than one distribution.
 
 - **Which one counts:** every running distribution counts each scored post or comment the first time it enters the viewport in a visible tab. Which one is showing only decides which chart you look at.
 - **Affect distribution** is the permanent primary counter. It follows you through every feed you visit. The other two, **Affect Distribution 2** and **3**, are for looking at particular feeds.
@@ -54,7 +54,7 @@ Percentages are of the category counts, which can add up to more than `n` becaus
 
 Filter history
 --------------
-The chart's history button and the popup's **Review filtered posts** link open a seven-day archive. Each entry includes the filter date, platform, account when available, a short excerpt, and a link to the original. Opening an original from the archive makes that post visible on its own page. Connected replies disappear with their parent and are labeled separately in the archive.
+The popup's **Review filtered posts** link opens a seven-day archive. Each entry includes the filter date, platform, account when available, a short excerpt, and a link to the original. Opening an original from the archive makes that post visible on its own page. Connected replies disappear with their parent and are labeled separately in the archive.
 
 While filtering is enabled, the extension counts each distinct scored post once per account and stores excerpts only for posts it hides. The dashboard shows counts and filter rates for those observed posts. It suggests reviewing accounts with at least five scored posts, at least three posts filtered for tone, and a filter rate of at least 40%. The dashboard links to accounts and their filtered examples so readers can decide whether to unfollow or block them.
 

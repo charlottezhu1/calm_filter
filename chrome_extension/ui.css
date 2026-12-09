@@ -142,7 +142,7 @@ body:has(shreddit-post[view-context='CommentsPage']) #right-sidebar-contents > #
   pointer-events: auto;
 }
 
-.calm-panel { width: 100%; padding: 10px; border-radius: 12px; }
+.calm-panel { width: 100%; padding: 10px; border-radius: 12px; container: calm-distribution / inline-size; }
 #box_chart_id[data-floating] .calm-panel {
   box-shadow: var(--calm-shadow);
   order: -1;
@@ -186,7 +186,25 @@ body:has(shreddit-post[view-context='CommentsPage']) #right-sidebar-contents > #
   gap: 6px;
 }
 
-.calm-heading-actions { display: flex; gap: 4px; }
+.calm-heading-actions { display: flex; align-items: center; gap: 4px; }
+
+.calm-filter-status {
+  min-inline-size: 53px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--calm-soft);
+  color: var(--calm-muted);
+  font: 600 11px/1.4 system-ui, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.calm-filter-status[data-enabled] { background: var(--calm-accent-soft); color: var(--calm-accent); }
+
+@container calm-distribution (max-width: 170px) {
+  .calm-heading-actions { display: grid; justify-items: end; }
+  .calm-filter-status { grid-row: 1; }
+}
 
 .calm-switcher {
   position: relative;

@@ -69,7 +69,7 @@ chrome.storage.onChanged.addListener(function(changes, area) {
     if (changes[key]) settings[key] = changes[key].newValue ?? defaultSettings[key];
   });
   if (changes.filterHan || changes.showColors) runCALM();
-  if (countersChanged || changes.showChart) renderChart();
+  if (countersChanged || changes.showChart || changes.filterHan) renderChart();
 });
 //////////////////////////////////////////////////////////////////////////////
 var tweetSentiment = {};
@@ -521,7 +521,6 @@ var ICON_SHAPES = {
   pause: '<path d="M4 2v8M8 2v8"/>',
   play: '<path d="m4 2 6 4-6 4z" fill="currentColor" stroke="none"/>',
   trash: '<path d="M2 3h8M4.5 3V1.5h3V3m-4.8 0 .6 7.2h5.4l.6-7.2"/>',
-  history: '<path d="M2 5a4.1 4.1 0 1 1 .7 4M2 2.6V5h2.4M6 3.6v2.5l1.6 1"/>',
   chevron: '<path d="m3 5 3 3 3-3"/>'
 };
 
@@ -575,11 +574,10 @@ function ensureBox() {
   ui.n = chartElement('span', 'calm-meta');
   ui.n.title = 'Counts each scored post or comment once when it enters the viewport';
   ui.title.appendChild(ui.name);
-  var review = makeButton('', '', openCalmHistory);
-  review.classList.add('calm-icon');
-  setIcon(review, 'history', 'Review filtered posts');
+  ui.filterStatus = chartElement('span', 'calm-filter-status');
+  ui.filterStatus.setAttribute('role', 'status');
   var headingActions = chartElement('div', 'calm-heading-actions');
-  headingActions.append(ui.switcher, review);
+  headingActions.append(ui.switcher, ui.filterStatus);
   head.append(ui.title, headingActions);
 
   var graph = chartElement('div');
@@ -664,6 +662,9 @@ function renderChart() {
   ensureBox();
   ui.box.style.display = '';
   placeChart();
+  var filterLabel = settings.filterHan ? 'Filter on' : 'Filter off';
+  if (ui.filterStatus.textContent !== filterLabel) ui.filterStatus.textContent = filterLabel;
+  ui.filterStatus.toggleAttribute('data-enabled', settings.filterHan);
   var counter = activeCounter();
   var primary = counter.slot === PRIMARY_SLOT;
   ui.remove.hidden = primary;
